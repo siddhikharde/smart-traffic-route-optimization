@@ -2,8 +2,14 @@
 // Mock authentication is strictly local demo mode and does not call the backend.
 export const USE_MOCK_AUTH = true;
 
-// Relative API path proxied by Vite -> http://localhost:8080 (do not use port 5000).
-const API_URL = "";
+// Uses Vite proxy in dev and the hosted Render backend in production (override with VITE_API_BASE_URL).
+const DEFAULT_BACKEND_URL =
+  "https://smart-traffic-route-optimization-4jan.onrender.com";
+
+const API_URL = (
+  import.meta.env.VITE_API_BASE_URL ??
+  (import.meta.env.DEV ? "" : DEFAULT_BACKEND_URL)
+).replace(/\/+$/, "");
 
 async function request(path, body) {
   let res;

@@ -398,8 +398,8 @@ function Planner() {
                     : "pl-status-checking"
               }`}
             >
-              {apiStatus === "online" && "● Backend connected (port 8080)"}
-              {apiStatus === "offline" && "● Backend offline — start Spring Boot on port 8080"}
+              {apiStatus === "online" && "● Backend connected"}
+              {apiStatus === "offline" && "● Backend unreachable — server may be waking up"}
               {apiStatus === "checking" && "○ Checking backend status..."}
             </span>
           </div>

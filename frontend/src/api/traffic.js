@@ -1,4 +1,14 @@
-// Relative API paths proxied by Vite (see vite.config.js -> http://localhost:8080)
+// In dev, default to relative "/api/..." so Vite proxies to the hosted backend without CORS issues.
+// In production builds, default to the hosted Render backend (override with VITE_API_BASE_URL).
+const DEFAULT_BACKEND_URL =
+  "https://smart-traffic-route-optimization-4jan.onrender.com";
+
+export const API_BASE_URL = (
+  import.meta.env.VITE_API_BASE_URL ??
+  (import.meta.env.DEV ? "" : DEFAULT_BACKEND_URL)
+).replace(/\/+$/, "");
+
+const apiUrl = (path) => `${API_BASE_URL}${path}`;
 
 const DAYS_OF_WEEK = [
   "Sunday",
@@ -58,7 +68,7 @@ async function parseErrorMessage(res) {
  * GET /api/traffic/status
  */
 export async function checkTrafficStatus() {
-  const res = await fetch("/api/traffic/status");
+  const res = await fetch(apiUrl("/api/traffic/status"));
   if (!res.ok) {
     throw new Error(await parseErrorMessage(res));
   }
@@ -166,14 +176,14 @@ export async function fetchOptimizedRoutes({
 
   let res;
   try {
-    res = await fetch("/api/routes", {
+    res = await fetch(apiUrl("/api/routes"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
   } catch {
     throw new Error(
-      "Cannot reach the Spring Boot backend at http://localhost:8080. Please make sure the backend server is running."
+      "Cannot reach the Spring Boot backend. If it is hosted on Render, it may be waking up—please try again in a moment."
     );
   }
 
@@ -194,14 +204,14 @@ export async function fetchOptimizedRoutes({
 export async function predictTraffic(traffic) {
   let res;
   try {
-    res = await fetch("/api/traffic/predict", {
+    res = await fetch(apiUrl("/api/traffic/predict"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(traffic),
     });
   } catch {
     throw new Error(
-      "Cannot reach the Spring Boot backend at http://localhost:8080."
+      "Cannot reach the Spring Boot backend. Please try again in a moment."
     );
   }
 

@@ -2,12 +2,11 @@ import React, { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import BarChart from "../components/history/BarChart";
 import {
-  getSearches,
   clearSearches,
-  buildSampleHistory,
+  computeHistoryStats,
+  getSearches,
 } from "../utils/routeHistory";
-
-const BADGE = { Low: "success", Moderate: "warning", Heavy: "danger" };
+import { formatTime, getCongestionMeta } from "../utils/congestion";
 
 const formatDate = (iso) =>
   new Date(iso).toLocaleString(undefined, {
@@ -21,14 +20,10 @@ function History() {
   const [params, setParams] = useSearchParams();
   const [searches, setSearches] = useState(getSearches());
 
-  // The route opened from the Planner (?id=...), or the latest search
   const selected =
     searches.find((s) => s.id === params.get("id")) || searches[0] || null;
 
-  const sample = useMemo(
-    () => (selected ? buildSampleHistory(selected) : null),
-    [selected]
-  );
+  const stats = useMemo(() => computeHistoryStats(searches), [searches]);
 
   const handleClear = () => {
     clearSearches();
@@ -55,11 +50,11 @@ function History() {
         }
 
         .hs-fade {
-          animation: hsFadeUp 0.7s cubic-bezier(0.22, 1, 0.36, 1) both;
+          animation: hsFadeUp 0.6s cubic-bezier(0.22, 1, 0.36, 1) both;
         }
 
         @keyframes hsFadeUp {
-          from { opacity: 0; transform: translateY(40px); }
+          from { opacity: 0; transform: translateY(30px); }
           to { opacity: 1; transform: translateY(0); }
         }
 
@@ -69,19 +64,24 @@ function History() {
           text-align: center;
           border-radius: 14px;
           background: rgba(77, 15, 246, 0.07);
-          transition: transform 0.25s ease, box-shadow 0.25s ease;
+          transition: transform 0.2s ease, box-shadow 0.2s ease;
         }
         .hs-stat:hover {
-          transform: scale(1.05);
-          box-shadow: 0 10px 25px rgba(77, 15, 246, 0.2);
+          transform: translateY(-2px);
+          box-shadow: 0 10px 25px rgba(77, 15, 246, 0.15);
         }
 
-        .hs-insight {
-          padding: 1rem 1.25rem;
-          border-radius: 14px;
-          color: #0a5c45;
-          background: #d8fbef;
-          border: 2px solid #0fb98d;
+        .hs-detail-grid {
+          display: grid;
+          grid-template-columns: repeat(auto-fit, minmax(125px, 1fr));
+          gap: 0.75rem;
+          margin-top: 0.75rem;
+        }
+
+        .hs-detail-box {
+          padding: 0.7rem 0.85rem;
+          border-radius: 12px;
+          background: #f4f1ff;
         }
 
         .hs-item {
@@ -98,11 +98,11 @@ function History() {
           border: 2px solid transparent;
           border-radius: 12px;
           background: rgba(77, 15, 246, 0.06);
-          transition: transform 0.25s ease, box-shadow 0.25s ease, border-color 0.25s ease;
+          transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
         }
         .hs-item:hover {
-          transform: scale(1.03);
-          box-shadow: 0 10px 25px rgba(77, 15, 246, 0.2);
+          transform: translateY(-2px);
+          box-shadow: 0 10px 25px rgba(77, 15, 246, 0.16);
         }
         .hs-item.active {
           border-color: #4d0ff6;
@@ -114,12 +114,13 @@ function History() {
           align-items: center;
           gap: 0.35rem;
           margin-right: 1rem;
-          font-size: 0.85rem;
+          font-size: 0.82rem;
         }
         .hs-dot {
-          width: 12px;
-          height: 12px;
+          width: 11px;
+          height: 11px;
           border-radius: 50%;
+          display: inline-block;
         }
 
         .hs-btn {
@@ -145,6 +146,15 @@ function History() {
           border-color: #dc3545;
         }
 
+        .hs-future-note {
+          padding: 0.85rem 1.1rem;
+          border-radius: 12px;
+          background: rgba(77, 15, 246, 0.07);
+          border: 1px dashed rgba(77, 15, 246, 0.35);
+          color: #4d0ff6;
+          font-size: 0.88rem;
+        }
+
         @media (prefers-reduced-motion: reduce) {
           .hs-fade { animation: none; }
           .hs-stat, .hs-item, .hs-btn { transition: none; }
@@ -154,10 +164,10 @@ function History() {
       <div className="container">
         <div className="text-center mb-4 hs-fade">
           <h1 className="fw-bold" style={{ color: "#4d0ff6" }}>
-            Route History
+            Dashboard & Route History
           </h1>
           <p className="lead mb-0" style={{ color: "#4d0ff6", fontWeight: 500 }}>
-            Past traffic behind your recommended routes
+            Real statistics from your saved route searches
           </p>
         </div>
 
@@ -169,7 +179,7 @@ function History() {
               No history yet
             </h5>
             <p className="text-muted">
-              Find a route on the Planner page and it will appear here.
+              Search a route on the Planner page and your real predictions and travel statistics will appear here.
             </p>
             <div>
               <Link to="/planner" className="btn hs-btn fw-semibold px-4">
@@ -179,88 +189,132 @@ function History() {
           </div>
         )}
 
-        {selected && sample && (
+        {selected && (
           <div className="row g-4 hs-fade">
-            {/* Selected route history */}
+            {/* Dashboard stats + charts + selected route details */}
             <div className="col-12 col-lg-8">
-              <div className="hs-card">
-                <div className="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+              <div className="hs-card mb-4">
+                <div className="row g-3 text-center mb-4">
+                  <div className="col-12 col-sm-4">
+                    <div className="hs-stat">
+                      <div className="small text-muted">Total searches</div>
+                      <div className="fw-bold fs-4" style={{ color: "#4d0ff6" }}>
+                        {stats.totalSearches}
+                      </div>
+                      <div className="small text-muted">saved locally</div>
+                    </div>
+                  </div>
+                  <div className="col-12 col-sm-4">
+                    <div className="hs-stat">
+                      <div className="small text-muted">Avg predicted congestion</div>
+                      <div className="fw-bold fs-4" style={{ color: "#0a8f6c" }}>
+                        {stats.averageCongestion !== null
+                          ? stats.averageCongestion.toFixed(1)
+                          : "—"}
+                      </div>
+                      <div className="small text-muted">ML congestion score</div>
+                    </div>
+                  </div>
+                  <div className="col-12 col-sm-4">
+                    <div className="hs-stat">
+                      <div className="small text-muted">Avg live speed</div>
+                      <div className="fw-bold fs-4" style={{ color: "#4d0ff6" }}>
+                        {stats.averageSpeed !== null
+                          ? `${stats.averageSpeed.toFixed(1)} km/h`
+                          : "—"}
+                      </div>
+                      <div className="small text-muted">TomTom live average</div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Selected search detail */}
+                <div className="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
                   <div>
                     <h4 className="fw-bold mb-1" style={{ color: "#4d0ff6" }}>
                       {selected.from} → {selected.to}
                     </h4>
                     <div className="text-muted small">
                       Searched on {formatDate(selected.date)} · Recommended{" "}
-                      {selected.routeName} · {selected.distanceKm.toFixed(1)} km
+                      {selected.routeName}
+                      {selected.routeCount
+                        ? ` (out of ${selected.routeCount} route${selected.routeCount > 1 ? "s" : ""})`
+                        : ""}
                     </div>
                   </div>
-                  <span className="small" style={{ color: "#6c5ba8" }}>
-                    Sample data
+                  <span
+                    className={`badge text-bg-${getCongestionMeta(selected.level).badge} fs-6`}
+                  >
+                    {getCongestionMeta(selected.level).label}
                   </span>
                 </div>
 
-                {/* Summary numbers */}
-                <div className="row g-3 mb-4 text-center">
-                  <div className="col-12 col-sm-4">
-                    <div className="hs-stat">
-                      <div className="small text-muted">Best time to leave</div>
-                      <div className="fw-bold fs-5" style={{ color: "#0a8f6c" }}>
-                        {sample.best.label}
-                      </div>
-                      <div className="small">≈ {sample.best.value} min</div>
+                <div className="hs-detail-grid mb-4">
+                  <div className="hs-detail-box">
+                    <div className="small text-muted">Distance</div>
+                    <div className="fw-bold" style={{ color: "#1f1147" }}>
+                      {Number.isFinite(Number(selected.distanceKm))
+                        ? `${Number(selected.distanceKm).toFixed(1)} km`
+                        : "—"}
                     </div>
                   </div>
-                  <div className="col-12 col-sm-4">
-                    <div className="hs-stat">
-                      <div className="small text-muted">Busiest time</div>
-                      <div className="fw-bold fs-5" style={{ color: "#dc3545" }}>
-                        {sample.peak.label}
-                      </div>
-                      <div className="small">≈ {sample.peak.value} min</div>
+                  <div className="hs-detail-box">
+                    <div className="small text-muted">Est. Travel Time</div>
+                    <div className="fw-bold" style={{ color: "#1f1147" }}>
+                      {formatTime(
+                        Number.isFinite(Number(selected.durationMinutes))
+                          ? Number(selected.durationMinutes)
+                          : Number(selected.minutes)
+                      )}
                     </div>
                   </div>
-                  <div className="col-12 col-sm-4">
-                    <div className="hs-stat">
-                      <div className="small text-muted">Average trip</div>
-                      <div className="fw-bold fs-5" style={{ color: "#4d0ff6" }}>
-                        {sample.average} min
-                      </div>
-                      <div className="small">across the day</div>
+                  <div className="hs-detail-box">
+                    <div className="small text-muted">Live Speed</div>
+                    <div className="fw-bold" style={{ color: "#1f1147" }}>
+                      {Number.isFinite(Number(selected.liveSpeedKmph))
+                        ? `${Number(selected.liveSpeedKmph).toFixed(1)} km/h`
+                        : "—"}
+                    </div>
+                  </div>
+                  <div className="hs-detail-box">
+                    <div className="small text-muted">Congestion Score</div>
+                    <div className="fw-bold" style={{ color: "#1f1147" }}>
+                      {Number.isFinite(Number(selected.predictedCongestion))
+                        ? Number(selected.predictedCongestion).toFixed(1)
+                        : "—"}
                     </div>
                   </div>
                 </div>
 
-                {/* Chart 1 */}
+                {/* Real Chart 1: Predicted congestion */}
                 <h6 className="fw-bold" style={{ color: "#4d0ff6" }}>
-                  Travel time by time of day (minutes)
+                  Predicted congestion across recent searches
                 </h6>
-                <BarChart data={sample.hourly} />
+                <BarChart data={stats.congestionSeries} unit="" />
 
-                {/* Chart 2 */}
+                {/* Real Chart 2: Travel time */}
                 <h6 className="fw-bold mt-4" style={{ color: "#4d0ff6" }}>
-                  Last 7 days (minutes)
+                  Estimated travel time across recent searches (minutes)
                 </h6>
-                <BarChart data={sample.daily} />
+                <BarChart data={stats.durationSeries} unit="min" />
 
                 {/* Legend */}
                 <div className="hs-legend mt-3">
+                  <span><i className="hs-dot" style={{ background: "#059669" }} /> Very Low</span>
                   <span><i className="hs-dot" style={{ background: "#0fb98d" }} /> Low</span>
-                  <span><i className="hs-dot" style={{ background: "#ffb020" }} /> Moderate</span>
-                  <span><i className="hs-dot" style={{ background: "#ff4d6d" }} /> Heavy</span>
+                  <span><i className="hs-dot" style={{ background: "#f59e0b" }} /> Moderate</span>
+                  <span><i className="hs-dot" style={{ background: "#f97316" }} /> High</span>
+                  <span><i className="hs-dot" style={{ background: "#dc2626" }} /> Very High</span>
                 </div>
 
-                {/* Insight */}
-                <div className="hs-insight mt-3">
-                  <div className="fw-bold">💡 What the history suggests</div>
-                  Past traffic on this route is lightest around{" "}
-                  <strong>{sample.best.label}</strong> and heaviest around{" "}
-                  <strong>{sample.peak.label}</strong>. If you can, leave near
-                  the lighter time and follow the recommended route.
+                <div className="hs-future-note mt-3">
+                  <strong>Planned enhancement:</strong> Future traffic forecasting for the next{" "}
+                  <strong>15, 30, and 60 minutes</strong> is planned and will appear here once implemented on the ML service and backend.
                 </div>
               </div>
             </div>
 
-            {/* Past searches */}
+            {/* Past searches list */}
             <div className="col-12 col-lg-4">
               <div className="hs-card">
                 <div className="d-flex justify-content-between align-items-center mb-3">
@@ -270,29 +324,38 @@ function History() {
                   <span className="small text-muted">{searches.length}</span>
                 </div>
 
-                {searches.map((s) => (
-                  <button
-                    type="button"
-                    key={s.id}
-                    className={`hs-item ${s.id === selected.id ? "active" : ""}`}
-                    onClick={() => setParams({ id: s.id })}
-                  >
-                    <div>
-                      <div className="fw-semibold">
-                        {s.from} → {s.to}
+                {searches.map((s) => {
+                  const meta = getCongestionMeta(s.level);
+                  return (
+                    <button
+                      type="button"
+                      key={s.id}
+                      className={`hs-item ${s.id === selected.id ? "active" : ""}`}
+                      onClick={() => setParams({ id: s.id })}
+                    >
+                      <div style={{ minWidth: 0 }}>
+                        <div className="fw-semibold text-truncate">
+                          {s.from} → {s.to}
+                        </div>
+                        <div className="small" style={{ opacity: 0.75 }}>
+                          {formatDate(s.date)}
+                        </div>
                       </div>
-                      <div className="small" style={{ opacity: 0.75 }}>
-                        {formatDate(s.date)}
+                      <div className="text-end flex-shrink-0">
+                        <div className="fw-bold">
+                          {formatTime(
+                            Number.isFinite(Number(s.durationMinutes))
+                              ? Number(s.durationMinutes)
+                              : Number(s.minutes)
+                          )}
+                        </div>
+                        <span className={`badge text-bg-${meta.badge}`}>
+                          {meta.label}
+                        </span>
                       </div>
-                    </div>
-                    <div className="text-end">
-                      <div className="fw-bold">{s.minutes} min</div>
-                      <span className={`badge text-bg-${BADGE[s.level]}`}>
-                        {s.level}
-                      </span>
-                    </div>
-                  </button>
-                ))}
+                    </button>
+                  );
+                })}
 
                 <button
                   type="button"

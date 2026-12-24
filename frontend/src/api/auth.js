@@ -1,7 +1,9 @@
-// Set to false when the backend is ready
-const USE_MOCK = true;
+// Keep USE_MOCK = true until a Spring Boot AuthController is implemented.
+// Mock authentication is strictly local demo mode and does not call the backend.
+export const USE_MOCK_AUTH = true;
 
-const API_URL = "http://localhost:5000";
+// Relative API path proxied by Vite -> http://localhost:8080 (do not use port 5000).
+const API_URL = "";
 
 async function request(path, body) {
   let res;
@@ -34,16 +36,16 @@ async function request(path, body) {
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export async function signupUser({ name, email, password }) {
-  if (USE_MOCK) {
+  if (USE_MOCK_AUTH) {
     await wait(500);
     localStorage.setItem("mockProfile", JSON.stringify({ name, email }));
-    return { message: "Account created (mock)" };
+    return { message: "Account created (local demo mode)" };
   }
   return request("/api/auth/signup", { name, email, password });
 }
 
 export async function loginUser({ email, password }) {
-  if (USE_MOCK) {
+  if (USE_MOCK_AUTH) {
     await wait(500);
     const saved = JSON.parse(localStorage.getItem("mockProfile"));
     const name =

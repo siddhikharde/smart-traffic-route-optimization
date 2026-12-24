@@ -122,8 +122,31 @@ System.out.println(
                                 double distanceMeters = route.path("distance").asDouble();
                                 double durationSeconds = route.path("duration").asDouble();
 
-                                option.setDistanceKm(distanceMeters / 1000.0);
-                                option.setDurationMinutes(durationSeconds / 60.0);
+                                double distanceKm = distanceMeters / 1000.0;
+                                double baseDurationMinutes = durationSeconds / 60.0;
+
+                                // Estimate travel time using live TomTom speed and ML-predicted congestion.
+                                double liveDurationMinutes = liveSpeed > 0
+                                                ? (distanceKm / liveSpeed) * 60.0
+                                                : baseDurationMinutes;
+                                double effectiveBaseMinutes = Math.max(
+                                                baseDurationMinutes,
+                                                liveDurationMinutes);
+                                double clampedCongestion = Math.max(
+                                                0.0,
+                                                Math.min(100.0, option.getPredictedCongestion()));
+                                // Up to +30% extra delay for severe predicted congestion
+                                // (kept moderate so live-speed slowdown is not double-counted).
+                                double congestionMultiplier = 1.0 + (clampedCongestion / 100.0) * 0.30;
+                                double predictedDurationMinutes = effectiveBaseMinutes * congestionMultiplier;
+                                double trafficDelayMinutes = Math.max(
+                                                0.0,
+                                                predictedDurationMinutes - baseDurationMinutes);
+
+                                option.setDistanceKm(distanceKm);
+                                option.setDurationMinutes(baseDurationMinutes);
+                                option.setPredictedDurationMinutes(predictedDurationMinutes);
+                                option.setTrafficDelayMinutes(trafficDelayMinutes);
 
                                 option.setGeometry(
                                                 route.path("geometry").toString());
@@ -132,8 +155,8 @@ System.out.println(
                         }
 
                         routeOptions.sort(
-                                        Comparator.comparingDouble(RouteOption::getPredictedCongestion)
-                                                        .thenComparingDouble(RouteOption::getDurationMinutes)
+                                        Comparator.comparingDouble(RouteOption::getPredictedDurationMinutes)
+                                                        .thenComparingDouble(RouteOption::getPredictedCongestion)
                                                         .thenComparingDouble(RouteOption::getDistanceKm));
 
                         if (!routeOptions.isEmpty()) {
@@ -141,7 +164,7 @@ System.out.println(
 
                                 bestRoute.setRecommended(true);
                                 bestRoute.setRecommendationMessage(
-                                                "Recommended route based on predicted congestion and travel time");
+                                                "Recommended fastest route based on live speed and predicted congestion");
 
                                 for (int i = 1; i < routeOptions.size(); i++) {
                                         routeOptions.get(i).setRecommended(false);

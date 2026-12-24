@@ -63,7 +63,7 @@ function Footer() {
 
         <div className="d-flex flex-column flex-md-row justify-content-between align-items-center small">
           <span>© {year} TrafficIQ. All rights reserved.</span>
-          <span>Built with React, Node.js and Machine Learning</span>
+          <span>Built with React, Spring Boot and Machine Learning</span>
         </div>
       </div>
     </footer>

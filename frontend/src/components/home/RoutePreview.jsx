@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 const routes = [
   { name: "Route A", tag: "Recommended", time: "24 min", distance: "12.4 km", level: "Low", color: "success", best: true },
   { name: "Route B", tag: "", time: "31 min", distance: "10.8 km", level: "Moderate", color: "warning" },
-  { name: "Route C", tag: "", time: "38 min", distance: "11.9 km", level: "Heavy", color: "danger" },
+  { name: "Route C", tag: "", time: "38 min", distance: "11.9 km", level: "High", color: "danger" },
 ];
 
 function RoutePreview() {
@@ -36,7 +36,7 @@ function RoutePreview() {
 
       <div className="d-flex justify-content-between align-items-center mb-3">
         <h5 className="fw-bold mb-0">Smart Route Preview</h5>
-        <span className="small opacity-75">Sample data</span>
+        <span className="small opacity-75">Preview only</span>
       </div>
 
       {routes.map((r) => (
@@ -60,7 +60,7 @@ function RoutePreview() {
       ))}
 
       <div className="small opacity-75 mt-2 mb-3">
-        ⚡ Congestion predicted on Route C in the next 30 minutes.
+        ⚡ Live predictions powered by TomTom &amp; ML. 15/30/60 min forecasting planned.
       </div>
 
       {/* Button: logged in goes to the planner, logged out goes to login */}

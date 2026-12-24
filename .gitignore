@@ -1,0 +1,21 @@
+# Node.js
+node_modules/
+frontend/dist/
+
+# Java / Maven
+backend/target/
+
+# Python
+__pycache__/
+*.pyc
+venv/
+.venv/
+
+# IDE
+.vscode/
+.idea/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example

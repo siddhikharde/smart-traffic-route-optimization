@@ -64,14 +64,16 @@ const steps = [
   {
     icon: "🏠",
     title: "Show the Result",
-    text: "The recommended route and its alternatives appear on the Home page with time and congestion level.",
+    text: "The recommended route and its alternatives appear on the Planner page with travel time, live speed, and predicted congestion.",
   },
 ];
 
 const levels = [
-  { badge: "success", name: "Low", text: "Roads are moving freely. Best choice for the fastest trip." },
+  { badge: "success", name: "Very Low", text: "Roads are completely clear with minimal congestion." },
+  { badge: "success", name: "Low", text: "Roads are moving freely. Best choice for a fast trip." },
   { badge: "warning", name: "Moderate", text: "Some slowdowns expected. Still a reasonable option." },
-  { badge: "danger", name: "Heavy", text: "High congestion predicted. Better to avoid this route." },
+  { badge: "danger", name: "High", text: "Heavy congestion predicted. Consider an alternative route." },
+  { badge: "danger", name: "Very High", text: "Severe congestion predicted. Avoid this route if possible." },
 ];
 
 const benefits = [
@@ -81,7 +83,7 @@ const benefits = [
   { icon: "📈", title: "Smarter Decisions", text: "Choices based on predictions, not guesses." },
 ];
 
-const tech = ["React", "React Router", "Bootstrap", "Machine Learning", "REST API"];
+const tech = ["React", "Vite", "Leaflet", "Spring Boot", "PostgreSQL", "FastAPI", "Scikit-learn", "OSRM", "TomTom API"];
 
 /* ---------- Page ---------- */
 function About() {
@@ -353,9 +355,9 @@ function About() {
                 then use that prediction to find the optimized route.
               </p>
               <p className="text-muted mb-0">
-                The final result is displayed on the Home page, so users see the
-                recommended route, its travel time and the expected congestion
-                level right away.
+                The final result is displayed on the Planner page, so users see the
+                recommended route, its travel time, live road speed, and predicted
+                congestion level right away.
               </p>
             </Reveal>
           </div>
@@ -409,8 +411,8 @@ function About() {
       <section className="container py-5 my-4">
         <Reveal>
           <div className="text-center mb-5">
-            <div className="ab-kicker">On the Home page</div>
-            <h2 className="ab-title">Understanding the Smart Route Preview</h2>
+            <div className="ab-kicker">On the Planner page</div>
+            <h2 className="ab-title">Understanding Congestion Levels</h2>
             <p className="text-muted mx-auto" style={{ maxWidth: "640px" }}>
               Each route shows its distance, predicted travel time and a
               congestion level. The route marked Recommended is the one our
@@ -419,9 +421,9 @@ function About() {
           </div>
         </Reveal>
 
-        <div className="row g-4">
+        <div className="row g-4 justify-content-center">
           {levels.map((l, i) => (
-            <div className="col-12 col-md-4" key={l.name}>
+            <div className="col-12 col-sm-6 col-lg-4" key={l.name}>
               <Reveal delay={i * 0.15}>
                 <div className="ab-card text-center">
                   <span className={`badge text-bg-${l.badge} fs-6 mb-3`}>

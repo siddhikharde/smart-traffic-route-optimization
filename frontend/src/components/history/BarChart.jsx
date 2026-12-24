@@ -1,9 +1,16 @@
 import React from "react";
-
-const COLORS = { Low: "#0fb98d", Moderate: "#ffb020", Heavy: "#ff4d6d" };
+import { getCongestionMeta } from "../../utils/congestion";
 
 function BarChart({ data, unit = "min" }) {
-  const max = Math.max(...data.map((d) => d.value));
+  if (!data || !data.length) {
+    return (
+      <div className="text-muted small py-3">
+        No recorded data yet. Search a route on the Planner page to populate this chart.
+      </div>
+    );
+  }
+
+  const max = Math.max(1, ...data.map((d) => d.value));
 
   return (
     <div className="bc-wrap">
@@ -15,8 +22,8 @@ function BarChart({ data, unit = "min" }) {
         .bc-bars {
           display: flex;
           align-items: flex-end;
-          gap: 0.5rem;
-          min-width: 360px;
+          gap: 0.65rem;
+          min-width: 320px;
           height: 210px;
         }
 
@@ -31,7 +38,7 @@ function BarChart({ data, unit = "min" }) {
         }
 
         .bc-value {
-          font-size: 0.8rem;
+          font-size: 0.78rem;
           font-weight: 700;
           color: #4d0ff6;
           margin-bottom: 4px;
@@ -39,23 +46,26 @@ function BarChart({ data, unit = "min" }) {
 
         .bc-bar {
           width: 100%;
-          max-width: 46px;
+          max-width: 52px;
           border-radius: 8px 8px 0 0;
           transform-origin: bottom;
-          animation: bcGrow 0.8s cubic-bezier(0.22, 1, 0.36, 1) both;
+          animation: bcGrow 0.65s cubic-bezier(0.22, 1, 0.36, 1) both;
           transition: transform 0.2s ease, filter 0.2s ease;
         }
 
         .bc-col:hover .bc-bar {
-          filter: brightness(1.1);
-          transform: scaleY(1.04) scaleX(1.08);
+          filter: brightness(1.08);
+          transform: scaleY(1.04) scaleX(1.06);
         }
 
         .bc-label {
           margin-top: 6px;
-          font-size: 0.75rem;
+          font-size: 0.72rem;
           color: #6c5ba8;
           white-space: nowrap;
+          max-width: 90px;
+          overflow: hidden;
+          text-overflow: ellipsis;
         }
 
         @keyframes bcGrow {
@@ -69,24 +79,27 @@ function BarChart({ data, unit = "min" }) {
       `}</style>
 
       <div className="bc-bars">
-        {data.map((d, i) => (
-          <div
-            className="bc-col"
-            key={`${d.label}-${i}`}
-            title={`${d.label}: ${d.value} ${unit} (${d.level} congestion)`}
-          >
-            <div className="bc-value">{d.value}</div>
+        {data.map((d, i) => {
+          const meta = getCongestionMeta(d.level);
+          return (
             <div
-              className="bc-bar"
-              style={{
-                height: `${Math.max(8, Math.round((d.value / max) * 150))}px`,
-                background: COLORS[d.level],
-                animationDelay: `${i * 0.07}s`,
-              }}
-            />
-            <div className="bc-label">{d.label}</div>
-          </div>
-        ))}
+              className="bc-col"
+              key={`${d.label}-${i}`}
+              title={`${d.fullLabel || d.label}: ${d.value}${unit ? ` ${unit}` : ""} (${meta.label})`}
+            >
+              <div className="bc-value">{d.value}</div>
+              <div
+                className="bc-bar"
+                style={{
+                  height: `${Math.max(10, Math.round((d.value / max) * 145))}px`,
+                  background: meta.color,
+                  animationDelay: `${i * 0.06}s`,
+                }}
+              />
+              <div className="bc-label">{d.label}</div>
+            </div>
+          );
+        })}
       </div>
     </div>
   );

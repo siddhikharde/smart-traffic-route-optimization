@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import RoadBackground from "../components/home/RoadBackground";
 import "../components/home/home.css"; // styles for the road background
-import { signupUser } from "../api/auth";
+import { signupUser, USE_MOCK_AUTH } from "../api/auth";
 
 function Signup() {
   const navigate = useNavigate();
@@ -128,7 +128,13 @@ function Signup() {
           <h2 className="fw-bold text-center mb-1" style={{ color: "#4d0ff6" }}>
             TrafficIQ
           </h2>
-          <p className="text-center text-muted mb-4">Create your account</p>
+          <p className="text-center text-muted mb-3">Create your account</p>
+
+          {USE_MOCK_AUTH && (
+            <div className="alert alert-warning py-2 small text-center" role="note">
+              Demo sign-up only (local mock auth). No account is stored on the backend yet.
+            </div>
+          )}
 
           {error && (
             <div className="alert alert-danger py-2" role="alert">

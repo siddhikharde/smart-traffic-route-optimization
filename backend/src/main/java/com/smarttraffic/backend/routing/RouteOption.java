@@ -5,6 +5,8 @@ public class RouteOption {
 
     private double distanceKm;
     private double durationMinutes;
+    private double predictedDurationMinutes;
+    private double trafficDelayMinutes;
     private double predictedCongestion;
     private double liveSpeedKmph;
     private String congestionLevel;
@@ -29,6 +31,22 @@ public class RouteOption {
 
     public void setDurationMinutes(double durationMinutes) {
         this.durationMinutes = durationMinutes;
+    }
+
+    public double getPredictedDurationMinutes() {
+        return predictedDurationMinutes;
+    }
+
+    public void setPredictedDurationMinutes(double predictedDurationMinutes) {
+        this.predictedDurationMinutes = predictedDurationMinutes;
+    }
+
+    public double getTrafficDelayMinutes() {
+        return trafficDelayMinutes;
+    }
+
+    public void setTrafficDelayMinutes(double trafficDelayMinutes) {
+        this.trafficDelayMinutes = trafficDelayMinutes;
     }
 
     public double getPredictedCongestion() {

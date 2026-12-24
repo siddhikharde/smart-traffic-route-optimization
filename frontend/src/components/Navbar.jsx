@@ -1,8 +1,9 @@
 import React from "react";
-import { NavLink, useNavigate } from "react-router-dom";
+import { NavLink, useLocation, useNavigate } from "react-router-dom";
 
 function Navbar() {
   const navigate = useNavigate();
+  useLocation(); // Re-read user from localStorage on route changes (login/logout)
 
   const user = JSON.parse(localStorage.getItem("user"));
 

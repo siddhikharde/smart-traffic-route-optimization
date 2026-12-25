@@ -84,11 +84,21 @@ function RouteMap({ start, end, routes, selected, bestIndex, onSelect }) {
                   <div style={{ fontSize: "0.85rem", marginTop: "4px" }}>
                     <div><strong>Distance:</strong> {r.distanceKm.toFixed(1)} km</div>
                     <div>
-                      <strong>Predicted Time:</strong>{" "}
-                      {formatTime(r.predictedDurationMinutes ?? r.durationMinutes)}
-                      {r.trafficDelayMinutes >= 0.5
-                        ? ` (base ${formatTime(r.baseDurationMinutes)})`
-                        : ""}
+                      <strong>Travel Time:</strong>{" "}
+                      {formatTime(r.baseDurationMinutes ?? r.durationMinutes)}
+                    </div>
+                    <div>
+                      <strong>Traffic Delay:</strong>{" "}
+                      <span
+                        style={{
+                          color: r.trafficDelayMinutes >= 0.5 ? "#dc2626" : "#0a8f6c",
+                          fontWeight: 600,
+                        }}
+                      >
+                        {r.trafficDelayMinutes >= 0.5
+                          ? `+${formatTime(r.trafficDelayMinutes)}`
+                          : "None"}
+                      </span>
                     </div>
                     <div><strong>Live Speed:</strong> {r.liveSpeedKmph.toFixed(1)} km/h</div>
                     <div>

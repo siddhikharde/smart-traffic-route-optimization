@@ -169,9 +169,10 @@ function Planner() {
         from: from.trim(),
         to: to.trim(),
         routeName: bestRoute.name,
-        minutes: bestRoute.minutes,
-        durationMinutes: bestRoute.predictedDurationMinutes,
+        minutes: Math.max(1, Math.round(bestRoute.baseDurationMinutes)),
+        durationMinutes: bestRoute.baseDurationMinutes,
         baseDurationMinutes: bestRoute.baseDurationMinutes,
+        predictedDurationMinutes: bestRoute.predictedDurationMinutes,
         trafficDelayMinutes: bestRoute.trafficDelayMinutes,
         level: bestRoute.level,
         distanceKm: bestRoute.distanceKm,
@@ -668,11 +669,14 @@ function Planner() {
                 ✅ {best.name} is the recommended route
               </div>
               <div>
-                {best.recommendationMessage}. Predicted time:{" "}
-                <strong>{formatTime(best.predictedDurationMinutes ?? best.durationMinutes)}</strong>
-                {best.trafficDelayMinutes >= 0.5 && (
-                  <> (base {formatTime(best.baseDurationMinutes)} + {formatTime(best.trafficDelayMinutes)} traffic delay)</>
-                )}{" "}
+                {best.recommendationMessage}. Travel time:{" "}
+                <strong>{formatTime(best.baseDurationMinutes ?? best.durationMinutes)}</strong> ·
+                Traffic delay:{" "}
+                <strong style={{ color: best.trafficDelayMinutes >= 0.5 ? "#b91c1c" : "#0a5c45" }}>
+                  {best.trafficDelayMinutes >= 0.5
+                    ? `+${formatTime(best.trafficDelayMinutes)}`
+                    : "None"}
+                </strong>{" "}
                 · Distance: <strong>{best.distanceKm.toFixed(1)} km</strong> · Live speed:{" "}
                 <strong>{best.liveSpeedKmph.toFixed(1)} km/h</strong> · Predicted congestion:{" "}
                 <strong>{best.predictedCongestion.toFixed(1)}</strong> ({bestMeta.label}).

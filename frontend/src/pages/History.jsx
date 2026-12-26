@@ -259,13 +259,33 @@ function History() {
                     </div>
                   </div>
                   <div className="hs-detail-box">
-                    <div className="small text-muted">Est. Travel Time</div>
+                    <div className="small text-muted">Travel Time</div>
                     <div className="fw-bold" style={{ color: "#1f1147" }}>
                       {formatTime(
-                        Number.isFinite(Number(selected.durationMinutes))
-                          ? Number(selected.durationMinutes)
-                          : Number(selected.minutes)
+                        Number.isFinite(Number(selected.baseDurationMinutes))
+                          ? Number(selected.baseDurationMinutes)
+                          : Number.isFinite(Number(selected.durationMinutes))
+                            ? Number(selected.durationMinutes)
+                            : Number(selected.minutes)
                       )}
+                    </div>
+                  </div>
+                  <div className="hs-detail-box">
+                    <div className="small text-muted">Traffic Delay</div>
+                    <div
+                      className="fw-bold"
+                      style={{
+                        color:
+                          Number(selected.trafficDelayMinutes) >= 0.5
+                            ? "#dc2626"
+                            : "#0a8f6c",
+                      }}
+                    >
+                      {Number.isFinite(Number(selected.trafficDelayMinutes))
+                        ? Number(selected.trafficDelayMinutes) >= 0.5
+                          ? `+${formatTime(Number(selected.trafficDelayMinutes))}`
+                          : "None"
+                        : "—"}
                     </div>
                   </div>
                   <div className="hs-detail-box">

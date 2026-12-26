@@ -69,12 +69,18 @@ function RouteResults({ routes, selected, bestIndex, onSelect }) {
 
         .pr-metrics {
           display: grid;
-          grid-template-columns: repeat(3, 1fr);
+          grid-template-columns: repeat(4, 1fr);
           gap: 0.5rem;
           margin-top: 0.65rem;
           padding-top: 0.55rem;
           border-top: 1px dashed rgba(77, 15, 246, 0.18);
           font-size: 0.8rem;
+        }
+
+        @media (max-width: 575.98px) {
+          .pr-metrics {
+            grid-template-columns: repeat(2, 1fr);
+          }
         }
 
         .pr-metric-label {
@@ -133,13 +139,8 @@ function RouteResults({ routes, selected, bestIndex, onSelect }) {
                 </div>
                 <div className="text-end flex-shrink-0">
                   <div className="fw-bold fs-5" style={{ color: "#4d0ff6" }}>
-                    {formatTime(r.predictedDurationMinutes ?? r.durationMinutes)}
+                    {formatTime(r.baseDurationMinutes ?? r.durationMinutes)}
                   </div>
-                  {r.trafficDelayMinutes >= 0.5 && (
-                    <div className="small text-muted" style={{ fontSize: "0.7rem", marginTop: "-2px", marginBottom: "2px" }}>
-                      Base {formatTime(r.baseDurationMinutes)} · +{formatTime(r.trafficDelayMinutes)} delay
-                    </div>
-                  )}
                   <span className={`badge text-bg-${meta.badge}`}>
                     {meta.label}
                   </span>
@@ -151,6 +152,19 @@ function RouteResults({ routes, selected, bestIndex, onSelect }) {
                   <div className="pr-metric-label">Distance</div>
                   <div className="pr-metric-value">
                     {r.distanceKm.toFixed(1)} km
+                  </div>
+                </div>
+                <div>
+                  <div className="pr-metric-label">Delay</div>
+                  <div
+                    className="pr-metric-value"
+                    style={{
+                      color: r.trafficDelayMinutes >= 0.5 ? "#dc2626" : "#0a8f6c",
+                    }}
+                  >
+                    {r.trafficDelayMinutes >= 0.5
+                      ? `+${formatTime(r.trafficDelayMinutes)}`
+                      : "None"}
                   </div>
                 </div>
                 <div>

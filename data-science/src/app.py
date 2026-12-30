@@ -55,7 +55,7 @@ def predict(data: TrafficInput):
             raise HTTPException(status_code=503, detail=str(exc)) from exc
 
         weather_conditions_used = weather_info["weather_condition"]
-        weather_source = "open-meteo"
+        weather_source = weather_info["source"]
 
     input_data = {
         "Area Name": data.area_name,

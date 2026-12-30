@@ -1,8 +1,9 @@
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 import logging
 import math
+import os
 from threading import Lock
 import time
 from typing import Any, Optional
@@ -12,10 +13,13 @@ import httpx
 
 logger = logging.getLogger(__name__)
 
+OPENWEATHER_URL = "https://api.openweathermap.org/data/2.5/weather"
+OPENWEATHER_API_KEY_ENV = "OPENWEATHER_API_KEY"
 OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
 BANGALORE_LATITUDE = 12.9716
 BANGALORE_LONGITUDE = 77.5946
 BANGALORE_TIMEZONE = "Asia/Kolkata"
+IST_TIMEZONE = timezone(timedelta(hours=5, minutes=30))
 DEFAULT_TIMEOUT_SECONDS = 5.0
 DEFAULT_CACHE_TTL_SECONDS = 900.0  # Match Open-Meteo's 15-minute current-weather interval
 DEFAULT_MAX_RETRIES = 2
@@ -36,6 +40,9 @@ RAIN_WMO_CODES = frozenset({
 FOG_WMO_CODES = frozenset({45, 48})
 OVERCAST_WMO_CODES = frozenset({3})
 CLEAR_WMO_CODES = frozenset({0, 1, 2})
+
+OPENWEATHER_FOG_CODES = frozenset({701, 741})  # Mist, Fog
+OPENWEATHER_OVERCAST_CODES = frozenset({804})  # Overcast clouds
 
 VALID_WEATHER_CONDITIONS = ("Clear", "Overcast", "Fog", "Rain", "Windy")
 
@@ -119,6 +126,78 @@ def map_weather_to_condition(
     return "Clear"
 
 
+def map_openweather_to_condition(
+    condition_id: int,
+    precipitation_mm: float = 0.0,
+    wind_speed_kmh: float = 0.0,
+) -> str:
+    """Map OpenWeatherMap condition IDs and metrics to the trained model's 5 weather categories."""
+    if precipitation_mm > 0 or 200 <= condition_id < 600:
+        return "Rain"
+    if condition_id in OPENWEATHER_FOG_CODES:
+        return "Fog"
+    if wind_speed_kmh >= WINDY_THRESHOLD_KMH:
+        return "Windy"
+    if condition_id in OPENWEATHER_OVERCAST_CODES:
+        return "Overcast"
+    return "Clear"
+
+
+def _parse_openweather_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    weather_list = payload.get("weather")
+    main = payload.get("main")
+    wind = payload.get("wind")
+    dt_value = payload.get("dt")
+
+    if not isinstance(weather_list, list) or not weather_list or not isinstance(weather_list[0], dict):
+        raise WeatherServiceError("OpenWeatherMap response is missing 'weather' details.")
+    if not isinstance(main, dict) or not isinstance(wind, dict) or dt_value is None:
+        raise WeatherServiceError(
+            "OpenWeatherMap response is missing required sections ('main', 'wind', or 'dt')."
+        )
+
+    weather_id = weather_list[0].get("id")
+    temp = main.get("temp")
+    humidity = main.get("humidity")
+    wind_speed_ms = wind.get("speed")
+    if any(value is None for value in (weather_id, temp, humidity, wind_speed_ms)):
+        raise WeatherServiceError(
+            "OpenWeatherMap response is missing required current weather fields."
+        )
+
+    rain = payload.get("rain")
+    raw_rain_1h = rain.get("1h") if isinstance(rain, dict) else None
+
+    try:
+        weather_code = int(weather_id)
+        temperature_c = float(temp)
+        humidity_percent = float(humidity)
+        wind_speed_kmh = round(float(wind_speed_ms) * 3.6, 2)
+        precipitation_mm = float(raw_rain_1h) if raw_rain_1h is not None else 0.0
+        observed_at = datetime.fromtimestamp(float(dt_value), tz=IST_TIMEZONE).strftime("%Y-%m-%dT%H:%M")
+    except (TypeError, ValueError, OSError, OverflowError) as exc:
+        raise WeatherServiceError("OpenWeatherMap returned invalid numeric weather values.") from exc
+
+    weather_condition = map_openweather_to_condition(
+        condition_id=weather_code,
+        precipitation_mm=precipitation_mm,
+        wind_speed_kmh=wind_speed_kmh,
+    )
+
+    return {
+        "city": "Bangalore",
+        "weather_condition": weather_condition,
+        "weather_code": weather_code,
+        "temperature_c": temperature_c,
+        "humidity_percent": humidity_percent,
+        "wind_speed_kmh": wind_speed_kmh,
+        "precipitation_mm": precipitation_mm,
+        "observed_at": observed_at,
+        "source": "openweathermap",
+        "cached": False,
+    }
+
+
 def _parse_open_meteo_payload(payload: dict[str, Any]) -> dict[str, Any]:
     current = payload.get("current")
     if not isinstance(current, dict):
@@ -168,7 +247,9 @@ def _parse_open_meteo_payload(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _fetch_open_meteo_payload(
+def _fetch_json_with_retry(
+    provider_name: str,
+    url: str,
     params: dict[str, Any],
     timeout: float,
     max_retries: int,
@@ -177,12 +258,12 @@ def _fetch_open_meteo_payload(
 ) -> dict[str, Any]:
     for attempt in range(max_retries + 1):
         try:
-            response = httpx.get(OPEN_METEO_URL, params=params, timeout=timeout)
+            response = httpx.get(url, params=params, timeout=timeout)
             response.raise_for_status()
             payload = response.json()
             break
         except httpx.TimeoutException as exc:
-            raise WeatherServiceError("Open-Meteo API request timed out.") from exc
+            raise WeatherServiceError(f"{provider_name} API request timed out.") from exc
         except httpx.HTTPStatusError as exc:
             status_code = exc.response.status_code
             if status_code in RETRYABLE_STATUS_CODES and attempt < max_retries:
@@ -196,7 +277,8 @@ def _fetch_open_meteo_payload(
                     else min(backoff_base_seconds * (2 ** attempt), max_retry_delay_seconds)
                 )
                 logger.warning(
-                    "Open-Meteo returned HTTP %s (attempt %s/%s). Retrying in %.2fs.",
+                    "%s returned HTTP %s (attempt %s/%s). Retrying in %.2fs.",
+                    provider_name,
                     status_code,
                     attempt + 1,
                     max_retries + 1,
@@ -205,26 +287,83 @@ def _fetch_open_meteo_payload(
                 time.sleep(delay)
                 continue
 
+            if status_code == 401 and provider_name == "OpenWeatherMap":
+                raise WeatherServiceError(
+                    "OpenWeatherMap API authentication failed (HTTP 401). "
+                    "Verify OPENWEATHER_API_KEY."
+                ) from exc
             if status_code == 429:
                 raise WeatherServiceError(
-                    "Open-Meteo API rate limit exceeded (HTTP 429). Please try again shortly."
+                    f"{provider_name} API rate limit exceeded (HTTP 429). Please try again shortly."
                 ) from exc
             if status_code in RETRYABLE_STATUS_CODES:
                 raise WeatherServiceError(
-                    f"Open-Meteo API is temporarily unavailable (HTTP {status_code})."
+                    f"{provider_name} API is temporarily unavailable (HTTP {status_code})."
                 ) from exc
             raise WeatherServiceError(
-                f"Open-Meteo API returned HTTP {status_code}."
+                f"{provider_name} API returned HTTP {status_code}."
             ) from exc
         except httpx.RequestError as exc:
-            raise WeatherServiceError(f"Failed to connect to Open-Meteo API: {exc}") from exc
+            # Avoid embedding raw exception text that could contain query parameters like appid.
+            raise WeatherServiceError(
+                f"Failed to connect to {provider_name} API ({exc.__class__.__name__})."
+            ) from exc
         except ValueError as exc:
-            raise WeatherServiceError("Open-Meteo API returned invalid JSON.") from exc
+            raise WeatherServiceError(f"{provider_name} API returned invalid JSON.") from exc
 
     if not isinstance(payload, dict):
-        raise WeatherServiceError("Open-Meteo API returned an unexpected payload format.")
+        raise WeatherServiceError(f"{provider_name} API returned an unexpected payload format.")
 
     return payload
+
+
+def _fetch_openweather_weather(
+    api_key: str,
+    timeout: float,
+    max_retries: int,
+    backoff_base_seconds: float,
+    max_retry_delay_seconds: float,
+) -> dict[str, Any]:
+    params = {
+        "lat": BANGALORE_LATITUDE,
+        "lon": BANGALORE_LONGITUDE,
+        "units": "metric",
+        "appid": api_key,
+    }
+    payload = _fetch_json_with_retry(
+        provider_name="OpenWeatherMap",
+        url=OPENWEATHER_URL,
+        params=params,
+        timeout=timeout,
+        max_retries=max_retries,
+        backoff_base_seconds=backoff_base_seconds,
+        max_retry_delay_seconds=max_retry_delay_seconds,
+    )
+    return _parse_openweather_payload(payload)
+
+
+def _fetch_open_meteo_weather(
+    timeout: float,
+    max_retries: int,
+    backoff_base_seconds: float,
+    max_retry_delay_seconds: float,
+) -> dict[str, Any]:
+    params = {
+        "latitude": BANGALORE_LATITUDE,
+        "longitude": BANGALORE_LONGITUDE,
+        "current": "temperature_2m,relative_humidity_2m,precipitation,weather_code,wind_speed_10m",
+        "timezone": BANGALORE_TIMEZONE,
+    }
+    payload = _fetch_json_with_retry(
+        provider_name="Open-Meteo",
+        url=OPEN_METEO_URL,
+        params=params,
+        timeout=timeout,
+        max_retries=max_retries,
+        backoff_base_seconds=backoff_base_seconds,
+        max_retry_delay_seconds=max_retry_delay_seconds,
+    )
+    return _parse_open_meteo_payload(payload)
 
 
 def get_current_bangalore_weather(
@@ -235,7 +374,7 @@ def get_current_bangalore_weather(
     backoff_base_seconds: float = DEFAULT_BACKOFF_BASE_SECONDS,
     max_retry_delay_seconds: float = DEFAULT_MAX_RETRY_DELAY_SECONDS,
 ) -> dict[str, Any]:
-    """Fetch current Bangalore weather from Open-Meteo with caching, retries, and stale fallback."""
+    """Fetch current Bangalore weather using OpenWeatherMap (primary) with Open-Meteo fallback."""
     global _weather_cache
 
     if use_cache and cache_ttl_seconds > 0:
@@ -243,12 +382,9 @@ def get_current_bangalore_weather(
         if cached is not None:
             return cached
 
-    params = {
-        "latitude": BANGALORE_LATITUDE,
-        "longitude": BANGALORE_LONGITUDE,
-        "current": "temperature_2m,relative_humidity_2m,precipitation,weather_code,wind_speed_10m",
-        "timezone": BANGALORE_TIMEZONE,
-    }
+    safe_retries = max(0, max_retries)
+    safe_backoff = max(0.0, backoff_base_seconds)
+    safe_max_delay = max(0.0, max_retry_delay_seconds)
 
     with _fetch_lock:
         # Re-check cache after acquiring the fetch lock so concurrent requests share one refresh.
@@ -257,26 +393,49 @@ def get_current_bangalore_weather(
             if cached is not None:
                 return cached
 
-        try:
-            payload = _fetch_open_meteo_payload(
-                params=params,
-                timeout=timeout,
-                max_retries=max(0, max_retries),
-                backoff_base_seconds=max(0.0, backoff_base_seconds),
-                max_retry_delay_seconds=max(0.0, max_retry_delay_seconds),
-            )
-            weather_data = _parse_open_meteo_payload(payload)
-        except WeatherServiceError as exc:
+        weather_data: Optional[dict[str, Any]] = None
+        provider_errors: list[str] = []
+        api_key = os.getenv(OPENWEATHER_API_KEY_ENV, "").strip()
+
+        if api_key:
+            try:
+                weather_data = _fetch_openweather_weather(
+                    api_key=api_key,
+                    timeout=timeout,
+                    max_retries=safe_retries,
+                    backoff_base_seconds=safe_backoff,
+                    max_retry_delay_seconds=safe_max_delay,
+                )
+            except WeatherServiceError as exc:
+                provider_errors.append(str(exc))
+                logger.warning(
+                    "OpenWeatherMap fetch failed; falling back to Open-Meteo: %s",
+                    exc,
+                )
+
+        if weather_data is None:
+            try:
+                weather_data = _fetch_open_meteo_weather(
+                    timeout=timeout,
+                    max_retries=safe_retries,
+                    backoff_base_seconds=safe_backoff,
+                    max_retry_delay_seconds=safe_max_delay,
+                )
+            except WeatherServiceError as exc:
+                provider_errors.append(str(exc))
+
+        if weather_data is None:
+            combined_error = " ".join(provider_errors)
             stale = _get_cached_weather(allow_stale=True)
             if stale is not None:
                 logger.warning(
-                    "Serving stale cached Bangalore weather because Open-Meteo fetch failed: %s",
-                    exc,
+                    "Serving stale cached Bangalore weather because all weather providers failed: %s",
+                    combined_error,
                 )
                 return stale
             raise WeatherServiceError(
-                f"{exc} No cached weather data is available."
-            ) from exc
+                f"{combined_error} No cached weather data is available."
+            )
 
         with _cache_lock:
             _weather_cache = WeatherCacheEntry(

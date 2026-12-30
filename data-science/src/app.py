@@ -1,7 +1,10 @@
-from fastapi import FastAPI
+from typing import Optional
+
+from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
 from .predict import predict_traffic
+from .weather_service import WeatherServiceError, get_current_bangalore_weather
 
 
 app = FastAPI(title="Bangalore Traffic Prediction API")
@@ -17,7 +20,7 @@ class TrafficInput(BaseModel):
     traffic_signal_compliance: float
     parking_usage: float
     pedestrian_and_cyclist_count: float
-    weather_conditions: str
+    weather_conditions: Optional[str] = None
     roadwork_and_construction_activity: str
     year: int
     month: int
@@ -30,8 +33,29 @@ def home():
     return {"message": "Bangalore Traffic Prediction API is running"}
 
 
+@app.get("/weather/current")
+def current_weather():
+    try:
+        return get_current_bangalore_weather()
+    except WeatherServiceError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
 @app.post("/predict")
 def predict(data: TrafficInput):
+    weather_info = None
+
+    if data.weather_conditions is not None and data.weather_conditions.strip() != "":
+        weather_conditions_used = data.weather_conditions.strip()
+        weather_source = "manual"
+    else:
+        try:
+            weather_info = get_current_bangalore_weather()
+        except WeatherServiceError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+        weather_conditions_used = weather_info["weather_condition"]
+        weather_source = "open-meteo"
 
     input_data = {
         "Area Name": data.area_name,
@@ -43,7 +67,7 @@ def predict(data: TrafficInput):
         "Traffic Signal Compliance": data.traffic_signal_compliance,
         "Parking Usage": data.parking_usage,
         "Pedestrian and Cyclist Count": data.pedestrian_and_cyclist_count,
-        "Weather Conditions": data.weather_conditions,
+        "Weather Conditions": weather_conditions_used,
         "Roadwork and Construction Activity": data.roadwork_and_construction_activity,
         "Year": data.year,
         "Month": data.month,
@@ -55,5 +79,8 @@ def predict(data: TrafficInput):
 
     return {
         "predicted_congestion": prediction,
-        "congestion_level": category
+        "congestion_level": category,
+        "weather_conditions_used": weather_conditions_used,
+        "weather_source": weather_source,
+        "current_weather": weather_info,
     }

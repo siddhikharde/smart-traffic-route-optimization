@@ -1,7 +1,11 @@
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
 import sys
 from pathlib import Path
+import time
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 import httpx
 from fastapi.testclient import TestClient
@@ -13,6 +17,7 @@ if str(DATA_SCIENCE_DIR) not in sys.path:
 
 from src.app import app
 from src.weather_service import (
+    DEFAULT_CACHE_TTL_SECONDS,
     RAIN_WMO_CODES,
     WeatherServiceError,
     clear_weather_cache,
@@ -55,9 +60,10 @@ def make_base_traffic_payload():
     }
 
 
-def make_mock_response(payload=None, status_code=200, json_error=None):
+def make_mock_response(payload=None, status_code=200, json_error=None, headers=None):
     response = MagicMock(spec=httpx.Response)
     response.status_code = status_code
+    response.headers = httpx.Headers(headers or {})
     if status_code >= 400:
         request = httpx.Request("GET", "https://api.open-meteo.com/v1/forecast")
         response.raise_for_status.side_effect = httpx.HTTPStatusError(
@@ -136,12 +142,170 @@ class TestOpenMeteoService(unittest.TestCase):
             get_current_bangalore_weather(use_cache=False)
         self.assertIn("timed out", str(ctx.exception).lower())
 
+    @patch("src.weather_service.time.sleep")
     @patch("src.weather_service.httpx.get")
-    def test_http_error_raises_service_error(self, mock_get):
+    def test_http_error_raises_service_error(self, mock_get, mock_sleep):
         mock_get.return_value = make_mock_response(status_code=500)
         with self.assertRaises(WeatherServiceError) as ctx:
-            get_current_bangalore_weather(use_cache=False)
+            get_current_bangalore_weather(use_cache=False, max_retries=2)
         self.assertIn("500", str(ctx.exception))
+        self.assertIn("no cached weather data", str(ctx.exception).lower())
+        self.assertEqual(mock_get.call_count, 3)
+        self.assertEqual(mock_sleep.call_args_list, [call(1.0), call(2.0)])
+
+    @patch("src.weather_service.time.sleep")
+    @patch("src.weather_service.httpx.get")
+    def test_retry_on_429_with_exponential_backoff_then_succeed(self, mock_get, mock_sleep):
+        mock_get.side_effect = [
+            make_mock_response(status_code=429),
+            make_mock_response(status_code=429),
+            make_mock_response(SAMPLE_OPEN_METEO_PAYLOAD),
+        ]
+
+        result = get_current_bangalore_weather(
+            use_cache=False,
+            max_retries=2,
+            backoff_base_seconds=1.0,
+            max_retry_delay_seconds=10.0,
+        )
+
+        self.assertEqual(result["weather_condition"], "Overcast")
+        self.assertFalse(result["cached"])
+        self.assertEqual(mock_get.call_count, 3)
+        self.assertEqual(mock_sleep.call_args_list, [call(1.0), call(2.0)])
+
+    @patch("src.weather_service.time.sleep")
+    @patch("src.weather_service.httpx.get")
+    def test_retry_on_temporary_server_errors(self, mock_get, mock_sleep):
+        for status_code in (500, 502, 503, 504):
+            with self.subTest(status_code=status_code):
+                clear_weather_cache()
+                mock_get.reset_mock()
+                mock_sleep.reset_mock()
+                mock_get.side_effect = [
+                    make_mock_response(status_code=status_code),
+                    make_mock_response(SAMPLE_OPEN_METEO_PAYLOAD),
+                ]
+
+                result = get_current_bangalore_weather(use_cache=False, max_retries=1)
+                self.assertEqual(result["weather_condition"], "Overcast")
+                self.assertEqual(mock_get.call_count, 2)
+                mock_sleep.assert_called_once_with(1.0)
+
+    @patch("src.weather_service.time.sleep")
+    @patch("src.weather_service.httpx.get")
+    def test_respects_numeric_retry_after_header(self, mock_get, mock_sleep):
+        mock_get.side_effect = [
+            make_mock_response(status_code=429, headers={"Retry-After": "3"}),
+            make_mock_response(SAMPLE_OPEN_METEO_PAYLOAD),
+        ]
+
+        result = get_current_bangalore_weather(
+            use_cache=False,
+            max_retries=1,
+            max_retry_delay_seconds=10.0,
+        )
+
+        self.assertEqual(result["weather_condition"], "Overcast")
+        mock_sleep.assert_called_once_with(3.0)
+
+    @patch("src.weather_service.time.sleep")
+    @patch("src.weather_service.httpx.get")
+    def test_respects_http_date_retry_after_and_caps_delay(self, mock_get, mock_sleep):
+        future_date = format_datetime(datetime.now(timezone.utc) + timedelta(seconds=60), usegmt=True)
+        mock_get.side_effect = [
+            make_mock_response(status_code=429, headers={"Retry-After": future_date}),
+            make_mock_response(SAMPLE_OPEN_METEO_PAYLOAD),
+        ]
+
+        get_current_bangalore_weather(
+            use_cache=False,
+            max_retries=1,
+            max_retry_delay_seconds=5.0,
+        )
+
+        mock_sleep.assert_called_once_with(5.0)
+
+    @patch("src.weather_service.time.sleep")
+    @patch("src.weather_service.httpx.get")
+    def test_non_retryable_4xx_fails_immediately(self, mock_get, mock_sleep):
+        mock_get.return_value = make_mock_response(status_code=400)
+
+        with self.assertRaises(WeatherServiceError) as ctx:
+            get_current_bangalore_weather(use_cache=False, max_retries=2)
+
+        self.assertIn("400", str(ctx.exception))
+        self.assertEqual(mock_get.call_count, 1)
+        mock_sleep.assert_not_called()
+
+    @patch("src.weather_service.time.sleep")
+    @patch("src.weather_service.httpx.get")
+    def test_429_without_cache_raises_clear_error(self, mock_get, mock_sleep):
+        mock_get.return_value = make_mock_response(status_code=429)
+
+        with self.assertRaises(WeatherServiceError) as ctx:
+            get_current_bangalore_weather(max_retries=2)
+
+        message = str(ctx.exception).lower()
+        self.assertIn("rate limit", message)
+        self.assertIn("429", message)
+        self.assertIn("no cached weather data", message)
+        self.assertEqual(mock_get.call_count, 3)
+
+    @patch("src.weather_service.httpx.get")
+    def test_stale_cache_fallback_on_429_after_expiry(self, mock_get):
+        mock_get.side_effect = [
+            make_mock_response(SAMPLE_OPEN_METEO_PAYLOAD),
+            make_mock_response(status_code=429),
+            make_mock_response(status_code=429),
+        ]
+
+        fresh = get_current_bangalore_weather(cache_ttl_seconds=0.01, max_retries=1)
+        self.assertFalse(fresh["cached"])
+        time.sleep(0.05)
+
+        with patch("src.weather_service.time.sleep") as mock_sleep:
+            fallback = get_current_bangalore_weather(cache_ttl_seconds=60, max_retries=1)
+            mock_sleep.assert_called_once_with(1.0)
+        self.assertTrue(fallback["cached"])
+        self.assertEqual(fallback["weather_condition"], fresh["weather_condition"])
+        self.assertEqual(fallback["observed_at"], fresh["observed_at"])
+        self.assertEqual(fallback["temperature_c"], fresh["temperature_c"])
+        self.assertEqual(mock_get.call_count, 3)
+
+    @patch("src.weather_service.httpx.get")
+    def test_stale_cache_fallback_on_timeout(self, mock_get):
+        mock_get.side_effect = [
+            make_mock_response(SAMPLE_OPEN_METEO_PAYLOAD),
+            httpx.TimeoutException("Timed out"),
+        ]
+
+        fresh = get_current_bangalore_weather(cache_ttl_seconds=60)
+        fallback = get_current_bangalore_weather(use_cache=False)
+
+        self.assertFalse(fresh["cached"])
+        self.assertTrue(fallback["cached"])
+        self.assertEqual(fallback["weather_condition"], fresh["weather_condition"])
+
+    def test_default_cache_ttl_is_15_minutes(self):
+        self.assertEqual(DEFAULT_CACHE_TTL_SECONDS, 900.0)
+
+    @patch("src.weather_service.httpx.get")
+    def test_concurrent_requests_share_single_fetch(self, mock_get):
+        def delayed_response(*args, **kwargs):
+            time.sleep(0.05)
+            return make_mock_response(SAMPLE_OPEN_METEO_PAYLOAD)
+
+        mock_get.side_effect = delayed_response
+
+        with ThreadPoolExecutor(max_workers=5) as executor:
+            results = list(
+                executor.map(lambda _: get_current_bangalore_weather(cache_ttl_seconds=60), range(5))
+            )
+
+        self.assertEqual(mock_get.call_count, 1)
+        self.assertEqual(sum(1 for r in results if not r["cached"]), 1)
+        self.assertEqual(sum(1 for r in results if r["cached"]), 4)
 
     @patch("src.weather_service.httpx.get")
     def test_connection_error_raises_service_error(self, mock_get):
@@ -202,6 +366,17 @@ class TestFastAPIEndpoints(unittest.TestCase):
         response = self.client.get("/weather/current")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), expected)
+
+    @patch("src.weather_service.time.sleep")
+    @patch("src.weather_service.httpx.get")
+    def test_get_current_weather_returns_503_with_clear_429_message(self, mock_get, mock_sleep):
+        mock_get.return_value = make_mock_response(status_code=429)
+
+        response = self.client.get("/weather/current")
+        self.assertEqual(response.status_code, 503)
+        detail = response.json()["detail"].lower()
+        self.assertIn("429", detail)
+        self.assertIn("no cached weather data", detail)
 
     @patch("src.app.get_current_bangalore_weather")
     def test_get_current_weather_service_unavailable(self, mock_weather):

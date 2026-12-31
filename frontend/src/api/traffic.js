@@ -8,9 +8,18 @@ export const API_BASE_URL = (
   (import.meta.env.DEV ? "" : DEFAULT_BACKEND_URL)
 ).replace(/\/+$/, "");
 
-const apiUrl = (path) => `${API_BASE_URL}${path}`;
+const DEFAULT_ML_SERVICE_URL =
+  "https://smart-traffic-route-optimization.onrender.com";
 
-const DAYS_OF_WEEK = [
+export const ML_API_BASE_URL = (
+  import.meta.env.VITE_ML_API_BASE_URL ??
+  (import.meta.env.DEV ? "/ml-api" : DEFAULT_ML_SERVICE_URL)
+).replace(/\/+$/, "");
+
+const apiUrl = (path) => `${API_BASE_URL}${path}`;
+const mlApiUrl = (path) => `${ML_API_BASE_URL}${path}`;
+
+export const DAYS_OF_WEEK = [
   "Sunday",
   "Monday",
   "Tuesday",
@@ -18,6 +27,37 @@ const DAYS_OF_WEEK = [
   "Thursday",
   "Friday",
   "Saturday",
+];
+
+// Trained Bangalore dataset categories (matches data-science/notebooks/02_data_preprocessing.ipynb)
+export const AREA_OPTIONS = [
+  "Indiranagar",
+  "Whitefield",
+  "Koramangala",
+  "M.G. Road",
+  "Jayanagar",
+  "Hebbal",
+  "Yeshwanthpur",
+  "Electronic City",
+];
+
+export const ROAD_INTERSECTION_OPTIONS = [
+  "100 Feet Road",
+  "CMH Road",
+  "Marathahalli Bridge",
+  "Sony World Junction",
+  "Sarjapur Road",
+  "Trinity Circle",
+  "Anil Kumble Circle",
+  "Jayanagar 4th Block",
+  "South End Circle",
+  "Hebbal Flyover",
+  "Ballari Road",
+  "Yeshwanthpur Circle",
+  "Tumkur Road",
+  "ITPL Main Road",
+  "Silk Board Junction",
+  "Hosur Road",
 ];
 
 export const WEATHER_OPTIONS = ["Clear", "Rain", "Fog", "Overcast", "Windy"];
@@ -141,6 +181,129 @@ export function normalizeRouteResponse(data) {
 }
 
 /**
+ * Coerces form state into the exact Spring Boot TrafficPredictionRequest DTO shape.
+ */
+export function buildTrafficPayload(traffic) {
+  const now = new Date();
+  return {
+    areaName: String(traffic.areaName || "").trim(),
+    roadIntersectionName: String(traffic.roadIntersectionName || "").trim(),
+    trafficVolume: Number(traffic.trafficVolume),
+    averageSpeed: Number(traffic.averageSpeed),
+    incidentReports: Math.round(Number(traffic.incidentReports)),
+    publicTransportUsage: Number(traffic.publicTransportUsage),
+    trafficSignalCompliance: Number(traffic.trafficSignalCompliance),
+    parkingUsage: Number(traffic.parkingUsage),
+    pedestrianAndCyclistCount: Math.round(Number(traffic.pedestrianAndCyclistCount)),
+    weatherConditions: String(traffic.weatherConditions || "Clear").trim(),
+    roadworkAndConstructionActivity:
+      traffic.roadworkAndConstructionActivity === "Yes" ? "Yes" : "No",
+    year: Math.round(Number(traffic.year) || now.getFullYear()),
+    month: Math.round(Number(traffic.month) || now.getMonth() + 1),
+    day: Math.round(Number(traffic.day) || now.getDate()),
+    dayOfWeek: traffic.dayOfWeek || DAYS_OF_WEEK[now.getDay()],
+  };
+}
+
+/**
+ * Normalizes a FastAPI GET /weather/current payload (or nested current_weather object).
+ */
+export function normalizeWeatherResponse(data) {
+  if (!data || typeof data !== "object") return null;
+  const condition = data.weather_condition ?? data.weatherCondition ?? null;
+  const temperature = data.temperature_c ?? data.temperatureC;
+  const humidity = data.humidity_percent ?? data.humidityPercent;
+  const windSpeed = data.wind_speed_kmh ?? data.windSpeedKmh;
+  const precipitation = data.precipitation_mm ?? data.precipitationMm;
+  const weatherCode = data.weather_code ?? data.weatherCode;
+
+  return {
+    city: data.city || "Bangalore",
+    weatherCondition: condition,
+    weatherCode: weatherCode !== undefined ? Number(weatherCode) : null,
+    temperatureC:
+      temperature !== undefined && temperature !== null && Number.isFinite(Number(temperature))
+        ? Number(temperature)
+        : null,
+    humidityPercent:
+      humidity !== undefined && humidity !== null && Number.isFinite(Number(humidity))
+        ? Number(humidity)
+        : null,
+    windSpeedKmh:
+      windSpeed !== undefined && windSpeed !== null && Number.isFinite(Number(windSpeed))
+        ? Number(windSpeed)
+        : null,
+    precipitationMm:
+      precipitation !== undefined && precipitation !== null && Number.isFinite(Number(precipitation))
+        ? Number(precipitation)
+        : null,
+    observedAt: data.observed_at ?? data.observedAt ?? null,
+    source: data.source || null,
+    cached: Boolean(data.cached),
+  };
+}
+
+/**
+ * Calls the FastAPI ML service GET /weather/current.
+ * Uses the Vite dev proxy (/ml-api) in development to avoid browser CORS errors.
+ * In production builds, browsers require CORS on FastAPI or a Spring Boot proxy endpoint.
+ */
+export async function fetchCurrentWeather() {
+  let res;
+  try {
+    res = await fetch(mlApiUrl("/weather/current"), {
+      headers: { Accept: "application/json" },
+    });
+  } catch {
+    throw new Error(
+      "Live weather could not be loaded directly in the browser (the ML API may be waking up or blocking cross-origin requests until CORS or a Spring Boot weather endpoint is enabled)."
+    );
+  }
+
+  if (!res.ok) {
+    throw new Error(await parseErrorMessage(res));
+  }
+
+  const data = await res.json();
+  const normalized = normalizeWeatherResponse(data);
+  if (!normalized || !normalized.weatherCondition) {
+    throw new Error("The weather API returned an unexpected response.");
+  }
+  return normalized;
+}
+
+/**
+ * Normalizes a Spring Boot POST /api/traffic/predict response.
+ * Automatically preserves weather fields if the backend forwards them from FastAPI.
+ */
+export function normalizePredictionResponse(data) {
+  if (!data || typeof data !== "object") {
+    throw new Error("Invalid prediction response from backend.");
+  }
+
+  const predictedCongestion = Number(
+    data.predictedCongestion ?? data.predicted_congestion
+  );
+  if (!Number.isFinite(predictedCongestion)) {
+    throw new Error("Backend response did not include a valid congestion score.");
+  }
+
+  const congestionLevel =
+    data.congestionLevel ?? data.congestion_level ?? "Unknown";
+
+  const rawWeather = data.currentWeather ?? data.current_weather ?? null;
+
+  return {
+    predictedCongestion,
+    congestionLevel,
+    weatherConditionsUsed:
+      data.weatherConditionsUsed ?? data.weather_conditions_used ?? null,
+    weatherSource: data.weatherSource ?? data.weather_source ?? null,
+    currentWeather: rawWeather ? normalizeWeatherResponse(rawWeather) : null,
+  };
+}
+
+/**
  * Calls Spring Boot POST /api/routes with exact RouteRequest DTO field names.
  */
 export async function fetchOptimizedRoutes({
@@ -155,23 +318,7 @@ export async function fetchOptimizedRoutes({
     originLongitude: Number(originLongitude),
     destinationLatitude: Number(destinationLatitude),
     destinationLongitude: Number(destinationLongitude),
-    traffic: {
-      areaName: traffic.areaName,
-      roadIntersectionName: traffic.roadIntersectionName,
-      trafficVolume: Number(traffic.trafficVolume),
-      averageSpeed: Number(traffic.averageSpeed),
-      incidentReports: Math.round(Number(traffic.incidentReports)),
-      publicTransportUsage: Number(traffic.publicTransportUsage),
-      trafficSignalCompliance: Number(traffic.trafficSignalCompliance),
-      parkingUsage: Number(traffic.parkingUsage),
-      pedestrianAndCyclistCount: Math.round(Number(traffic.pedestrianAndCyclistCount)),
-      weatherConditions: traffic.weatherConditions,
-      roadworkAndConstructionActivity: traffic.roadworkAndConstructionActivity,
-      year: Math.round(Number(traffic.year)),
-      month: Math.round(Number(traffic.month)),
-      day: Math.round(Number(traffic.day)),
-      dayOfWeek: traffic.dayOfWeek,
-    },
+    traffic: buildTrafficPayload(traffic),
   };
 
   let res;
@@ -202,16 +349,17 @@ export async function fetchOptimizedRoutes({
  * Calls Spring Boot POST /api/traffic/predict with exact TrafficPredictionRequest DTO fields.
  */
 export async function predictTraffic(traffic) {
+  const payload = buildTrafficPayload(traffic);
   let res;
   try {
     res = await fetch(apiUrl("/api/traffic/predict"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(traffic),
+      body: JSON.stringify(payload),
     });
   } catch {
     throw new Error(
-      "Cannot reach the Spring Boot backend. Please try again in a moment."
+      "Cannot reach the Spring Boot backend. If it is hosted on Render, it may be waking up—please try again in a moment."
     );
   }
 
@@ -219,5 +367,6 @@ export async function predictTraffic(traffic) {
     throw new Error(await parseErrorMessage(res));
   }
 
-  return res.json();
+  const data = await res.json();
+  return normalizePredictionResponse(data);
 }

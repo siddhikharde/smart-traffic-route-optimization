@@ -6,6 +6,9 @@ export default defineConfig(({ mode }) => {
   const proxyTarget =
     env.VITE_API_PROXY_TARGET ||
     'https://smart-traffic-route-optimization-4jan.onrender.com'
+  const mlProxyTarget =
+    env.VITE_ML_PROXY_TARGET ||
+    'https://smart-traffic-route-optimization.onrender.com'
 
   return {
     plugins: [react()],
@@ -16,6 +19,12 @@ export default defineConfig(({ mode }) => {
           target: proxyTarget,
           changeOrigin: true,
           secure: true,
+        },
+        '/ml-api': {
+          target: mlProxyTarget,
+          changeOrigin: true,
+          secure: true,
+          rewrite: (path) => path.replace(/^\/ml-api/, ''),
         },
       },
     },

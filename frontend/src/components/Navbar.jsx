@@ -53,6 +53,14 @@ function Navbar() {
             </li>
             {user && (
   <li className="nav-item">
+    <NavLink className="nav-link fs-5 m-2" to="/predict" style={{ color: "#8b65f6" }}>
+      Predict
+    </NavLink>
+  </li>
+)}
+
+            {user && (
+  <li className="nav-item">
     <NavLink className="nav-link fs-5 m-2" to="/planner"  style={{ color: "#8b65f6" }}>
       Plan Route
     </NavLink>

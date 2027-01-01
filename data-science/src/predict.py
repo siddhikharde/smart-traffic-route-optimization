@@ -32,7 +32,7 @@ def predict_traffic(input_data):
     else:
         category = "Very High"
 
-    return prediction, category
+    return float(prediction), category
 
 
 # Test input

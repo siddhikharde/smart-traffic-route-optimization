@@ -1,12 +1,16 @@
-import React, { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import React, { useCallback, useEffect, useState } from "react";
+import { Link, useLocation } from "react-router-dom";
 import RouteMap from "../components/planner/RouteMap";
 import RouteResults from "../components/planner/RouteResults";
+import WeatherCard from "../components/WeatherCard";
 import { saveSearch } from "../utils/routeHistory";
 import {
+  AREA_OPTIONS,
   buildDefaultTrafficInput,
   checkTrafficStatus,
+  fetchCurrentWeather,
   fetchOptimizedRoutes,
+  ROAD_INTERSECTION_OPTIONS,
   ROADWORK_OPTIONS,
   WEATHER_OPTIONS,
 } from "../api/traffic";
@@ -36,14 +40,36 @@ const geocode = async (query) => {
 /* ---------- Page ---------- */
 
 function Planner() {
-  const [from, setFrom] = useState("");
+  const location = useLocation();
+  const handoff = location.state?.fromPredictionPage ? location.state : null;
+
+  const [from, setFrom] = useState(() =>
+    handoff?.traffic?.areaName ? `${handoff.traffic.areaName}, Bangalore` : ""
+  );
   const [to, setTo] = useState("");
   const [fromCoords, setFromCoords] = useState(null);
   const [toCoords, setToCoords] = useState(null);
 
   // ML traffic feature inputs (sent to Spring Boot -> FastAPI ML model)
-  const [showTrafficInputs, setShowTrafficInputs] = useState(false);
-  const [traffic, setTraffic] = useState(() => buildDefaultTrafficInput());
+  const [showTrafficInputs, setShowTrafficInputs] = useState(() =>
+    Boolean(handoff?.traffic)
+  );
+  const [traffic, setTraffic] = useState(() =>
+    handoff?.traffic
+      ? buildDefaultTrafficInput(handoff.traffic)
+      : buildDefaultTrafficInput()
+  );
+  const [handoffPrediction] = useState(
+    () => handoff?.prediction || null
+  );
+  const [showHandoffBanner, setShowHandoffBanner] = useState(() =>
+    Boolean(handoff?.traffic)
+  );
+
+  // Live weather state (optional; graceful fallback if CORS blocks browser access)
+  const [weather, setWeather] = useState(null);
+  const [weatherLoading, setWeatherLoading] = useState(true);
+  const [weatherError, setWeatherError] = useState("");
 
   // Backend health status
   const [apiStatus, setApiStatus] = useState("checking"); // "checking" | "online" | "offline"
@@ -58,6 +84,29 @@ function Planner() {
 
   const user = JSON.parse(localStorage.getItem("user"));
 
+  const loadWeather = useCallback(async ({ applyIfValid = false } = {}) => {
+    setWeatherLoading(true);
+    setWeatherError("");
+    try {
+      const data = await fetchCurrentWeather();
+      setWeather(data);
+      if (
+        applyIfValid &&
+        data.weatherCondition &&
+        WEATHER_OPTIONS.includes(data.weatherCondition)
+      ) {
+        setTraffic((prev) => ({
+          ...prev,
+          weatherConditions: data.weatherCondition,
+        }));
+      }
+    } catch (err) {
+      setWeatherError(err.message || "Unable to fetch current weather.");
+    } finally {
+      setWeatherLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     let active = true;
     checkTrafficStatus()
@@ -67,10 +116,36 @@ function Planner() {
       .catch(() => {
         if (active) setApiStatus("offline");
       });
+
+    // Preserve user-selected weather when arriving from Traffic Prediction.
+    const shouldApplyLiveWeather = !handoff?.traffic;
+    fetchCurrentWeather()
+      .then((data) => {
+        if (!active) return;
+        setWeather(data);
+        if (
+          shouldApplyLiveWeather &&
+          data.weatherCondition &&
+          WEATHER_OPTIONS.includes(data.weatherCondition)
+        ) {
+          setTraffic((prev) => ({
+            ...prev,
+            weatherConditions: data.weatherCondition,
+          }));
+        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        setWeatherError(err.message || "Unable to fetch current weather.");
+      })
+      .finally(() => {
+        if (active) setWeatherLoading(false);
+      });
+
     return () => {
       active = false;
     };
-  }, []);
+  }, [handoff?.traffic]);
 
   const handleFromChange = (e) => {
     setFrom(e.target.value);
@@ -133,7 +208,7 @@ function Planner() {
         "Analyzing live routes, TomTom road speeds, and ML congestion predictions..."
       );
 
-      // Refresh date fields right before sending so the request always matches today
+      // Use date fields from handoff when arriving from Traffic Prediction, otherwise refresh to today.
       const now = new Date();
       const dayNames = [
         "Sunday",
@@ -144,13 +219,15 @@ function Planner() {
         "Friday",
         "Saturday",
       ];
-      const trafficPayload = {
-        ...traffic,
-        year: now.getFullYear(),
-        month: now.getMonth() + 1,
-        day: now.getDate(),
-        dayOfWeek: dayNames[now.getDay()],
-      };
+      const trafficPayload = handoff?.traffic
+        ? { ...traffic }
+        : {
+            ...traffic,
+            year: now.getFullYear(),
+            month: now.getMonth() + 1,
+            day: now.getDate(),
+            dayOfWeek: dayNames[now.getDay()],
+          };
 
       const data = await fetchOptimizedRoutes({
         originLatitude: start.lat,
@@ -406,6 +483,49 @@ function Planner() {
           </div>
         </div>
 
+        {/* Live Weather */}
+        <div className="pl-fade mb-4">
+          <WeatherCard
+            compact
+            weather={weather}
+            loading={weatherLoading}
+            error={weatherError}
+            onRefresh={() => loadWeather({ applyIfValid: false })}
+            onApplyCondition={(condition) => {
+              if (WEATHER_OPTIONS.includes(condition)) {
+                updateTraffic("weatherConditions", condition);
+              }
+            }}
+            appliedCondition={traffic.weatherConditions}
+          />
+        </div>
+
+        {/* Optional banner when coming from Traffic Prediction */}
+        {showHandoffBanner && handoff?.traffic && (
+          <div
+            className="alert alert-info py-2 px-3 mb-4 d-flex flex-wrap justify-content-between align-items-center gap-2 pl-fade"
+            role="status"
+          >
+            <div className="small">
+              Loaded conditions from <strong>Traffic Prediction</strong>:{" "}
+              <strong>{traffic.areaName}</strong> · {traffic.roadIntersectionName} ({traffic.weatherConditions})
+              {handoffPrediction && (
+                <>
+                  {" "}· Last predicted congestion:{" "}
+                  <strong>{handoffPrediction.predictedCongestion.toFixed(1)}</strong>{" "}
+                  ({getCongestionMeta(handoffPrediction.congestionLevel).label})
+                </>
+              )}
+            </div>
+            <button
+              type="button"
+              className="btn-close btn-sm"
+              aria-label="Dismiss loaded conditions notice"
+              onClick={() => setShowHandoffBanner(false)}
+            />
+          </div>
+        )}
+
         {/* Form */}
         <div className="pl-card pl-fade mb-4">
           <form onSubmit={handleSubmit} noValidate className="pl-form">
@@ -473,15 +593,20 @@ function Planner() {
 
             {/* Optional ML traffic conditions */}
             <div className="mt-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
-              <button
-                type="button"
-                className="pl-toggle-link"
-                onClick={() => setShowTrafficInputs((v) => !v)}
-              >
-                {showTrafficInputs ? "▾ Hide" : "▸ Customize"} traffic & ML conditions
-              </button>
+              <div className="d-flex align-items-center gap-3 flex-wrap">
+                <button
+                  type="button"
+                  className="pl-toggle-link"
+                  onClick={() => setShowTrafficInputs((v) => !v)}
+                >
+                  {showTrafficInputs ? "▾ Hide" : "▸ Customize"} traffic & ML conditions
+                </button>
+                <Link to="/predict" className="pl-toggle-link text-decoration-underline">
+                  Standalone ML prediction →
+                </Link>
+              </div>
               <span className="small text-muted">
-                Defaulting to {traffic.areaName} ({traffic.weatherConditions}, roadwork: {traffic.roadworkAndConstructionActivity}) · live speed fetched from TomTom
+                Using {traffic.areaName} ({traffic.weatherConditions}, roadwork: {traffic.roadworkAndConstructionActivity}) · live speed fetched from TomTom
               </span>
             </div>
 
@@ -495,10 +620,16 @@ function Planner() {
                     <input
                       id="areaName"
                       type="text"
+                      list="planner-area-options"
                       className="form-control form-control-sm"
                       value={traffic.areaName}
                       onChange={(e) => updateTraffic("areaName", e.target.value)}
                     />
+                    <datalist id="planner-area-options">
+                      {AREA_OPTIONS.map((area) => (
+                        <option key={area} value={area} />
+                      ))}
+                    </datalist>
                   </div>
                   <div className="col-12 col-md-4">
                     <label htmlFor="roadName" className="form-label small fw-semibold mb-1">
@@ -507,10 +638,16 @@ function Planner() {
                     <input
                       id="roadName"
                       type="text"
+                      list="planner-road-options"
                       className="form-control form-control-sm"
                       value={traffic.roadIntersectionName}
                       onChange={(e) => updateTraffic("roadIntersectionName", e.target.value)}
                     />
+                    <datalist id="planner-road-options">
+                      {ROAD_INTERSECTION_OPTIONS.map((road) => (
+                        <option key={road} value={road} />
+                      ))}
+                    </datalist>
                   </div>
                   <div className="col-6 col-md-2">
                     <label htmlFor="weather" className="form-label small fw-semibold mb-1">
